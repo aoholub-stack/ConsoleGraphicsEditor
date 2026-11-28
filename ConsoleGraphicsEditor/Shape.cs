@@ -6,6 +6,7 @@ using System.Dynamic;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Xml;
 
 namespace ConsoleGraphicsEditor
@@ -82,6 +83,7 @@ namespace ConsoleGraphicsEditor
                 scale = value;
             }
         }
+        [JsonPropertyName("name")]
         public string Name
         {
             get { return name; }
@@ -94,7 +96,9 @@ namespace ConsoleGraphicsEditor
                 name = value;
             }
         }
+        [JsonPropertyName("desc")]
         public string Description { get; set; } = "No description"; // Опис форми
+        [JsonPropertyName("coords")]
         public List<(short x, short y)> Points
         {
             get { return new List<(short x, short y)>(points); }
@@ -110,6 +114,8 @@ namespace ConsoleGraphicsEditor
                 UpdateSelectionArea();
             }
         }
+        [JsonPropertyName("color")]
+        [JsonConverter(typeof(JsonStringEnumConverter))]
         public Color Color
         {
             get { return color; }
@@ -122,16 +128,19 @@ namespace ConsoleGraphicsEditor
                 color = value;
             }
         }
+        [JsonPropertyName("symbol")]
         public char Symbol
         {
             get { return symbol; }
             set { symbol = value; }
         }
+        [JsonIgnore]
         public bool IsVisible
         {
             get { return isVisible; }
             set { isVisible = value; }
         }
+        [JsonPropertyName("curve")]
         public bool IsCurve
         {
             get { return isCurve; }
@@ -139,6 +148,7 @@ namespace ConsoleGraphicsEditor
         }
 
         // Обчислювальна властивість, яка повертає периметр фігури в залежності від її типу (див. IsTypeShape)
+        [JsonIgnore]
         public double Perimeter
         {
             get
@@ -163,6 +173,7 @@ namespace ConsoleGraphicsEditor
             }
         }
         // Обчислювальна властивість, яка повертає назву типу фігури (див. IsTypeShape)
+        [JsonIgnore]
         public string TypeName
         {
             get

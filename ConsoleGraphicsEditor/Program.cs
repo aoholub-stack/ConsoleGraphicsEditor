@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace ConsoleGraphicsEditor
 {
@@ -10,6 +11,17 @@ namespace ConsoleGraphicsEditor
         const short MAX_GRID_WIDTH = short.MaxValue;
         const short MIN_GRID_HEIGHT = short.MinValue;
         const short MAX_GRID_HEIGHT = short.MaxValue;
+
+        // Роздільник полів CSV (має збігатися з роздільником у Shape.ToString/Parse)
+        const char CSV_SEPARATOR = ';';
+        const string CSV_HEADER = "name;description;points;color;symbol;isCurve";
+
+        // IncludeFields потрібен, щоб серіалізувалися поля кортежів (x, y) у Points
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            WriteIndented = true,
+            IncludeFields = true
+        };
 
         private static void Main(string[] args)
         {
@@ -30,6 +42,9 @@ namespace ConsoleGraphicsEditor
                 Console.WriteLine("4 - Demonstrate behavior");
                 Console.WriteLine("5 - Delete object");
                 Console.WriteLine("6 - Demonstrate static methods");
+                Console.WriteLine("7 - Save collection to file");
+                Console.WriteLine("8 - Load collection from file");
+                Console.WriteLine("9 - Clear collection");
                 Console.WriteLine("0 - Exit");
 
                 int choice = SafeReadInt("Choose: ");
@@ -46,6 +61,12 @@ namespace ConsoleGraphicsEditor
                     DeleteShape(objects);
                 else if (choice == 6)
                     DemonstrateStaticMethods(objects);
+                else if (choice == 7)
+                    SaveToFile(objects);
+                else if (choice == 8)
+                    LoadFromFile(objects, maxObjects);
+                else if (choice == 9)
+                    CleanCollectionShapes(objects);
                 else
                     break;
             }
@@ -162,7 +183,7 @@ namespace ConsoleGraphicsEditor
 
             if (constructorChoice >= 3)
             {
-                description = ReadStringInRange(0, 100, "Description: ", "Description must contain up to 100 characters.");
+                description = ReadStringInRange(1, 100, "Description: ", "Description must contain up to 100 characters.");
             }
 
             if (constructorChoice >= 4)
@@ -637,19 +658,197 @@ namespace ConsoleGraphicsEditor
             return false;
         }
 
+        // Збереження колекції у файл
+        private static void SaveToFile(List<Shape> shapes)
+        {
+            if (IsEmptyListShapes(shapes, "No shapes to save.")) return;
+
+            Console.WriteLine("1 - Save to .csv");
+            Console.WriteLine("2 - Save to .json");
+            Console.WriteLine("3 - Back");
+            int mode = ReadIntInRange(1, 3, "Choose: ", "The value for mode");
+            if (mode == 3) return;
+            string path = ReadStringInRange(1, 255, "File name: ", "File name must contain from 1 to 255 characters.");
+
+            string error = mode == 1 ? WriteToFileCSV(shapes, path) : WriteToFileJSON(shapes, path);
+
+            if (error != "")
+            {
+                Console.WriteLine($"Save failed: {error}");
+                return;
+            }
+            Console.WriteLine($"Saved {shapes.Count} object(s) to: {Path.GetFullPath(path)}");
+        }
+        // Зберігає колекцію у *.csv: заголовок і по одному рядку на об'єкт.
+        // Повертає порожній рядок при успіху або текст помилки
+        public static string WriteToFileCSV(List<Shape> shapes, string filePath)
+        {
+            List<string> lines = new List<string> { CSV_HEADER };
+
+            foreach (Shape item in shapes)
+            {
+                lines.Add(item.ToString());
+            }
+
+            try
+            {
+                File.WriteAllLines(filePath, lines);
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+            return "";
+        }
+        // Зберігає всю колекцію у *.json. Повертає порожній рядок при успіху або текст помилки
+        public static string WriteToFileJSON(List<Shape> shapes, string filePath)
+        {
+            try
+            {
+                File.WriteAllText(filePath, JsonSerializer.Serialize(shapes, JsonOptions));
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+            return "";
+        }
+
+        // Зчитування колекції з файлу
+        private static void LoadFromFile(List<Shape> shapes, int maxObjects)
+        {
+            if (IsStorageFull(shapes, maxObjects))
+            {
+                Console.WriteLine("Storage is full.");
+                return;
+            }
+
+            Console.WriteLine("1 - Read from .csv");
+            Console.WriteLine("2 - Read from .json");
+            Console.WriteLine("3 - Back");
+            int mode = ReadIntInRange(1, 3, "Choose: ", "The value for mode");
+            if (mode == 3) return;
+            string path = ReadStringInRange(1, 255, "File name: ", "File name must contain from 1 to 255 characters.");
+
+            string error;
+            int count = mode == 1
+                ? ReadFromFileCSV(shapes, path, maxObjects, out error)
+                : ReadFromFileJSON(shapes, path, maxObjects, out error);
+
+            if (count < 0)
+            {
+                Console.WriteLine($"Read failed: {error}");
+                return;
+            }
+            Console.WriteLine($"Deserialized and added {count} object(s).");
+        }
+        // Зчитує об'єкти з *.csv і додає їх до колекції. Некоректні рядки пропускаються.
+        // Повертає кількість доданих об'єктів або -1, якщо файл не вдалося прочитати (текст у error)
+        public static int ReadFromFileCSV(List<Shape> shapes, string filePath, int maxObjects, out string error)
+        {
+            error = "";
+            string[] lines;
+
+            try
+            {
+                lines = File.ReadAllLines(filePath);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return -1;
+            }
+
+            int added = 0;
+            // i = 1: перший рядок - заголовок. Коли ліміт досягнуто, решту рядків не розбираємо
+            for (int i = 1; i < lines.Length && !IsStorageFull(shapes, maxObjects); i++)
+            {
+                if (Shape.TryParse(lines[i], out Shape shape))
+                {
+                    shapes.Add(shape);
+                    added++;
+                }
+            }
+            return added;
+        }
+        // Зчитує всю колекцію з *.json і додає її об'єкти до списку в межах ліміту.
+        // Повертає кількість доданих об'єктів або -1 при помилці (текст у error)
+        public static int ReadFromFileJSON(List<Shape> shapes, string filePath, int maxObjects, out string error)
+        {
+            error = "";
+            int countBefore = Shape.ShapeCount;
+            List<Shape> loaded;
+
+            try
+            {
+                loaded = JsonSerializer.Deserialize<List<Shape>>(File.ReadAllText(filePath), JsonOptions)!;
+                if (loaded == null || loaded.Contains(null!))
+                {
+                    throw new JsonException("The file does not contain a valid collection of objects.");
+                }
+            }
+            catch (Exception ex)
+            {
+                // Об'єкти, створені до помилки, до колекції не потрапили - повертаємо лічильник
+                while (Shape.ShapeCount > countBefore)
+                {
+                    Shape.DecrementShapeCount();
+                }
+                error = ex.Message;
+                return -1;
+            }
+
+            int added = 0;
+            foreach (Shape shape in loaded)
+            {
+                if (TryAddShape(shapes, shape, maxObjects))
+                {
+                    added++;
+                }
+                else
+                {
+                    // Об'єкт відсічено лімітом, тож він не повинен рахуватися
+                    Shape.DecrementShapeCount();
+                }
+            }
+            return added;
+        }
+
+        // Очищення колекції
+        private static void CleanCollectionShapes(List<Shape> shapes)
+        {
+            int count = ClearShapes(shapes);
+            Console.WriteLine($"Collection cleared. Removed {count} object(s).");
+        }
+        // Очищає колекцію та зменшує лічильник на кількість видалених. Повертає цю кількість
+        public static int ClearShapes(List<Shape> shapes)
+        {
+            int removed = shapes.Count;
+            shapes.Clear();
+
+            for (int i = 0; i < removed; i++)
+            {
+                Shape.DecrementShapeCount();
+            }
+            return removed;
+        }
+
         // Функція для відлову помилок при введенні рядка в певному діапозоні
         // enterText - текст, який відображається перед користувацьким вводом.
-        private static string ReadStringInRange(int minLength, int maxLength, string enterText = "", string errorMessage = "Invalid input. Please enter a valid string.")
+        private static string ReadStringInRange(int minLength, int maxLength, string enterText = "",
+            string errorMessage = "Invalid input. Please enter a valid string.", bool allowSeparator = true)
         {
             while (true)
             {
                 Console.Write(enterText);
                 string input = Console.ReadLine()!;
-                if (input.Length >= minLength && input.Length <= maxLength)
-                {
+
+                if (input.Length < minLength || input.Length > maxLength)
+                    Console.WriteLine(errorMessage);
+                else if (!allowSeparator && input.Contains(CSV_SEPARATOR))
+                    Console.WriteLine($"The character '{CSV_SEPARATOR}' is not allowed.");
+                else
                     return input;
-                }
-                Console.WriteLine(errorMessage);
             }
         }
         // Функція для відлову помилок при введенні числа в певному діапозоні
@@ -728,9 +927,9 @@ namespace ConsoleGraphicsEditor
             {
                 Console.Write(prompt);
                 string input = Console.ReadLine()!;
-                if (input.Length == 1)
+                if (input.Length == 1 && input[0] != CSV_SEPARATOR)
                     return input[0];
-                Console.WriteLine("Invalid input. Please enter a valid character.");
+                Console.WriteLine($"Invalid input. Please enter a single character other than '{CSV_SEPARATOR}'.");
             }
         }
     }
